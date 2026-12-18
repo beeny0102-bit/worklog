@@ -44,6 +44,7 @@ button:disabled{opacity:.55;cursor:default}
 </div>
 <script>
 const $=i=>document.getElementById(i),KEY='wl-pp';
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();window.__BIP__=e});
 let blob=null;
 const grab=()=>blob||(blob=fetch('app.enc',{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}));
 grab().catch(()=>{});
