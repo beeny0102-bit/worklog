@@ -48,7 +48,7 @@ let blob=null;
 const grab=()=>blob||(blob=fetch('app.enc',{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}));
 grab().catch(()=>{});
 if('serviceWorker' in navigator && (location.protocol==='https:'||['localhost','127.0.0.1'].includes(location.hostname)))
- navigator.serviceWorker.register('sw.js').catch(()=>{});
+ navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{try{r.update()}catch(e){}}).catch(()=>{});
 async function unlock(pp,quiet){
  $('m').textContent=quiet?'':'여는 중…';
  let buf;try{buf=await grab()}catch(e){blob=null;$('m').textContent='앱 파일을 불러오지 못했습니다. 연결을 확인해 주세요.';return false}

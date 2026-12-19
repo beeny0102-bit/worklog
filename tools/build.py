@@ -8,14 +8,26 @@ OUT=os.environ.get('WORKLOG_OUT',os.path.dirname(os.path.dirname(os.path.abspath
 ITER=600000
 PP=sys.argv[1]
 
-app=io.open(SRC,encoding='utf-8').read().encode('utf-8')
+src=io.open(SRC,encoding='utf-8').read()
+SEED=os.environ.get('WORKLOG_SEED')
+if SEED:
+    seed=json.dumps(json.load(io.open(SEED,encoding='utf-8')),ensure_ascii=False,separators=(',',':'))
+    seed=seed.replace('</','<\\/')
+    tag='<title>'
+    i=src.index(tag)
+    src=src[:i]+'<script>window.__WLSEED__='+seed+';</script>\n'+src[i:]
+    print('seeded',len(seed),'chars')
+ver=hashlib.sha256(src.encode('utf-8')).hexdigest()[:12]
+i=src.index('<title>')
+src=src[:i]+'<script>window.__WLVER__="'+ver+'";</script>\n'+src[i:]
+app=src.encode('utf-8')
 salt=secrets.token_bytes(16); iv=secrets.token_bytes(12)
 kdf=PBKDF2HMAC(algorithm=hashes.SHA256(),length=32,salt=salt,iterations=ITER)
 key=kdf.derive(PP.encode('utf-8'))
 ct=AESGCM(key).encrypt(iv,app,None)
 blob=b'WLG1'+ITER.to_bytes(4,'big')+salt+iv+ct
 io.open(OUT+'/app.enc','wb').write(blob)
-ver=hashlib.sha256(blob).hexdigest()[:12]
+io.open(OUT+'/version.json','w',encoding='utf-8').write(json.dumps({'v':ver}))
 
 manifest={
  "name":"제품개발팀 업무일지","short_name":"업무일지","lang":"ko",
@@ -32,6 +44,7 @@ const A=['./','./index.html','./app.enc','./manifest.webmanifest','./icon-192.pn
 self.addEventListener('install',e=>{self.skipWaiting();e.waitUntil(caches.open(V).then(c=>c.addAll(A)).catch(()=>{}))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==V).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;const u=new URL(r.url);if(u.origin!==location.origin)return;
+ if(/version\.json$/.test(u.pathname)){e.respondWith(fetch(r,{cache:'no-store'}).catch(()=>new Response('{}',{headers:{'Content-Type':'application/json'}})));return}
  e.respondWith(caches.open(V).then(async c=>{const hit=await c.match(r,{ignoreSearch:true});
   const net=fetch(r).then(res=>{if(res&&res.ok)c.put(r,res.clone());return res}).catch(()=>null);
   return hit||(await net)||new Response('offline',{status:503})}))});
@@ -76,7 +89,6 @@ button:disabled{opacity:.55;cursor:default}
  <p class="s">기기에 저장된 암호를 입력하면 잠금이 풀립니다.<br>내용은 이 기기 안에서만 복호화됩니다.</p>
  <form id="f" autocomplete="off">
   <input id="pp" type="password" inputmode="text" autocapitalize="characters" autocomplete="current-password" placeholder="접속 암호" aria-label="접속 암호">
-  <div class="rm"><input id="rm" type="checkbox" checked><label for="rm">이 기기에서 기억하기</label></div>
   <button id="go" type="submit">열기</button>
  </form>
  <div class="msg" id="m" role="status"></div>
@@ -84,11 +96,12 @@ button:disabled{opacity:.55;cursor:default}
 </div>
 <script>
 const $=i=>document.getElementById(i),KEY='wl-pp';
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();window.__BIP__=e});
 let blob=null;
 const grab=()=>blob||(blob=fetch('app.enc',{cache:'no-cache'}).then(r=>{if(!r.ok)throw 0;return r.arrayBuffer()}));
 grab().catch(()=>{});
 if('serviceWorker' in navigator && (location.protocol==='https:'||['localhost','127.0.0.1'].includes(location.hostname)))
- navigator.serviceWorker.register('sw.js').catch(()=>{});
+ navigator.serviceWorker.register('sw.js',{updateViaCache:'none'}).then(r=>{try{r.update()}catch(e){}}).catch(()=>{});
 async function unlock(pp,quiet){
  $('m').textContent=quiet?'':'여는 중…';
  let buf;try{buf=await grab()}catch(e){blob=null;$('m').textContent='앱 파일을 불러오지 못했습니다. 연결을 확인해 주세요.';return false}
@@ -100,7 +113,8 @@ async function unlock(pp,quiet){
   const k=await crypto.subtle.deriveKey({name:'PBKDF2',salt,iterations:it,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['decrypt']);
   const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv},k,ct);
   const html=new TextDecoder().decode(pt);
-  if($('rm').checked)try{localStorage.setItem(KEY,pp)}catch(e){}
+  try{sessionStorage.setItem(KEY,pp)}catch(e){}
+  try{localStorage.setItem(KEY,pp)}catch(e){}
   document.open();document.write(html);document.close();
   return true;
  }catch(e){try{localStorage.removeItem(KEY)}catch(_){}
@@ -108,7 +122,16 @@ async function unlock(pp,quiet){
 }
 $('f').addEventListener('submit',async e=>{e.preventDefault();const g=$('go'),v=$('pp').value.trim();if(!v)return;
  g.disabled=true;const ok=await unlock(v,false);if(!ok&&document.body.contains(g))g.disabled=false});
-(async()=>{let sv=null;try{sv=localStorage.getItem(KEY)}catch(e){}
+function keyFromUrl(){
+ const h=(location.hash||'').replace(/^#/,''),q=(location.search||'').replace(/^\?/,'');
+ for(const part of (h+'&'+q).split('&')){const m=/^k=(.+)$/.exec(part);if(m){try{return decodeURIComponent(m[1])}catch(e){return m[1]}}}
+ return ''}
+(async()=>{
+ const uk=keyFromUrl();
+ if(uk){try{history.replaceState(null,'',location.pathname)}catch(e){}
+  $('m').textContent='여는 중…';if(await unlock(uk,true))return;$('m').textContent='링크의 암호가 맞지 않습니다.'}
+ let sv=null;try{sv=localStorage.getItem(KEY)}catch(e){}
+ if(!sv){try{sv=sessionStorage.getItem(KEY)}catch(e){}}
  if(sv){$('m').textContent='여는 중…';if(await unlock(sv,true))return;$('m').textContent=''}
  $('pp').focus()})();
 </script>
