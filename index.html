@@ -36,7 +36,6 @@ button:disabled{opacity:.55;cursor:default}
  <p class="s">기기에 저장된 암호를 입력하면 잠금이 풀립니다.<br>내용은 이 기기 안에서만 복호화됩니다.</p>
  <form id="f" autocomplete="off">
   <input id="pp" type="password" inputmode="text" autocapitalize="characters" autocomplete="current-password" placeholder="접속 암호" aria-label="접속 암호">
-  <div class="rm"><input id="rm" type="checkbox" checked><label for="rm">이 기기에서 기억하기</label></div>
   <button id="go" type="submit">열기</button>
  </form>
  <div class="msg" id="m" role="status"></div>
@@ -62,7 +61,7 @@ async function unlock(pp,quiet){
   const pt=await crypto.subtle.decrypt({name:'AES-GCM',iv},k,ct);
   const html=new TextDecoder().decode(pt);
   try{sessionStorage.setItem(KEY,pp)}catch(e){}
-  if($('rm').checked)try{localStorage.setItem(KEY,pp)}catch(e){}
+  try{localStorage.setItem(KEY,pp)}catch(e){}
   document.open();document.write(html);document.close();
   return true;
  }catch(e){try{localStorage.removeItem(KEY)}catch(_){}
@@ -70,7 +69,16 @@ async function unlock(pp,quiet){
 }
 $('f').addEventListener('submit',async e=>{e.preventDefault();const g=$('go'),v=$('pp').value.trim();if(!v)return;
  g.disabled=true;const ok=await unlock(v,false);if(!ok&&document.body.contains(g))g.disabled=false});
-(async()=>{let sv=null;try{sv=localStorage.getItem(KEY)}catch(e){}
+function keyFromUrl(){
+ const h=(location.hash||'').replace(/^#/,''),q=(location.search||'').replace(/^\?/,'');
+ for(const part of (h+'&'+q).split('&')){const m=/^k=(.+)$/.exec(part);if(m){try{return decodeURIComponent(m[1])}catch(e){return m[1]}}}
+ return ''}
+(async()=>{
+ const uk=keyFromUrl();
+ if(uk){try{history.replaceState(null,'',location.pathname)}catch(e){}
+  $('m').textContent='여는 중…';if(await unlock(uk,true))return;$('m').textContent='링크의 암호가 맞지 않습니다.'}
+ let sv=null;try{sv=localStorage.getItem(KEY)}catch(e){}
+ if(!sv){try{sv=sessionStorage.getItem(KEY)}catch(e){}}
  if(sv){$('m').textContent='여는 중…';if(await unlock(sv,true))return;$('m').textContent=''}
  $('pp').focus()})();
 </script>
